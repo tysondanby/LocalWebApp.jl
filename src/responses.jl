@@ -26,7 +26,7 @@ text_response(text; status::Integer=200, content_type="text/plain; charset=utf-8
     HTTP.Response(status, ["Content-Type" => content_type; headers], text)
 
 "Raw bytes of a request body."
-body_bytes(req::HTTP.Request) = Vector{UInt8}(req.body)
+body_bytes(req::HTTP.Request) = req.body isa HTTP.EmptyBody ? UInt8[] : Vector{UInt8}(req.body)
 
 """
     json_body(req) -> Dict{String,Any}
