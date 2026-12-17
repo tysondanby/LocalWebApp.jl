@@ -1,0 +1,6 @@
+# A short machine-readable description of this package. Update it together with the code it describes.
+purpose = "Small web apps that run on your own computer: routes, JSON and file replies, safe file serving, background jobs with progress and cancel, upload limits, and local-only access unless a login token is set."
+use_when = "A Julia tool needs a browser page or a local HTTP interface."
+guide = "docs/GUIDE.md"
+topics = ["local web apps", "HTTP routes", "file serving", "background jobs", "access control"]
+trigger_words = ["web app", "web gui", "web interface", "web server", "http server", "http.jl", "localhost", "html page", "browser page", "rest api", "file upload"]
