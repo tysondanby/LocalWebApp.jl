@@ -1,7 +1,7 @@
 name = "LocalWebApp"
 uuid = "9a0b7d03-eb4f-44ea-8882-20170fd3c8fe"
 authors = ["tysondanby"]
-version = "0.1.0"
+version = "0.1.1"
 
 [deps]
 HTTP = "cd3eb016-35fb-5094-929b-558a96fad6f3"
