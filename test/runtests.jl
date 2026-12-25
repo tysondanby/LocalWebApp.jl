@@ -36,6 +36,7 @@ route!((req, id, file) -> (f = safe_file(static, file); f === nothing ? error_re
        app, "GET", "/files/:id/*file")
 route!(req -> error("boom"), app, "GET", "/api/crash")
 route!(req -> throw(RequestError("no"; status=409)), app, "GET", "/api/refuse")
+route!(r -> file_response(joinpath(static, "big.bin"), r; stream_above=1000), app, "GET", "/api/big")
 jobs = JobStore(; max_running=1, keep=2)
 add_job_routes!(app, jobs)
 
@@ -56,6 +57,11 @@ base = "http://127.0.0.1:$(server.port)"
     @test get_("$base/api/run/").status == 404
     @test get_("$base/api/none").status == 404
     @test post("$base/api/run/7").status == 404
+    # an encoded slash or backslash cannot put a path into `:name`, nor ".." into `*name`
+    for p in ("/api/run/..%2F..%2Fsecret", "/api/run/a%2Fb", "/api/run/a%5Cb", "/files/1/%2e%2e%2fsecret.txt",
+              "/files/1/a%5C..%5Cb")
+        @test get_("$base$p").status == 404
+    end
     r = get_("$base/api/crash")
     @test r.status == 500 && parsed(r)["error"] == "boom"
     r = get_("$base/api/refuse")
@@ -158,6 +164,46 @@ end
     last = start_job!(_ -> 1, jobs)
     @test length(jobs.jobs) <= 3
     @test get_("$base/api/jobs/nope").status == 404
+end
+
+@testset "job list and new log lines" begin
+    job = start_job!(j -> (log!(j, "a"); log!(j, "b"); 7), jobs; name="logged")
+    @test timedwait(() -> job_status(jobs, job.id)["status"] == "done", 10) == :ok
+    url = "$base/api/jobs/$(job.id)"
+    st = parsed(get_("$url?since=1"))
+    @test st["log"] == ["b"] && st["log_length"] == 2
+    @test parsed(get_("$url?since=9"))["log"] == [] && parsed(get_("$url?since=x"))["log"] == ["a", "b"]
+    all_ = parsed(get_("$base/api/jobs"))
+    @test length(all_) == length(jobs.jobs) && all_[end]["name"] == "logged" && !haskey(all_[end], "log")
+end
+
+@testset "saved results" begin
+    folder = mktempdir()
+    write(joinpath(folder, "notes.json"), "{}")                  # not a job: left alone
+    store = JobStore(; dir=folder, keep=2)
+    done(j) = timedwait(() -> job_status(store, j.id)["status"] != "running", 10)
+    a = start_job!(j -> (log!(j, "hi"); Dict("y" => 2.5)), store; name="a"); done(a)
+    b = start_job!(_ -> NaN, store; name="b"); done(b)
+    again = JobStore(; dir=folder, keep=2)
+    @test job_result(again, a.id) == Dict("y" => 2.5)
+    @test job_status(again, a.id)["log"] == ["hi"]
+    @test job_status(again, b.id)["status"] == "error"           # NaN is not JSON
+    c = start_job!(_ -> 1, again; name="c")
+    @test timedwait(() -> job_status(again, c.id)["status"] == "done", 10) == :ok
+    @test sort(readdir(folder)) == sort(["notes.json", b.id * ".json", c.id * ".json"])
+end
+
+@testset "large files are streamed" begin
+    big = joinpath(static, "big.bin")
+    data = UInt8[i % 251 for i in 1:3_000_000]
+    write(big, data)
+    req = HTTP.Request("GET", "/")
+    @test file_response(big, req; stream_above=1000).body isa HTTP.CallbackBody
+    r = get_("$base/api/big")
+    @test r.status == 200 && r.body == data && HTTP.header(r, "Content-Length") == "3000000"
+    r = get_("$base/api/big", ["Range" => "bytes=1000-1999999"])
+    @test r.status == 206 && r.body == data[1001:2_000_000]
+    rm(big)
 end
 
 close(server)
