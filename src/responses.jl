@@ -78,13 +78,17 @@ function safe_file(root::AbstractString, name::AbstractString)
 end
 
 """
-    file_response(path, req; content_type = nothing, download = nothing, headers = [])
+    file_response(path, req; content_type = nothing, download = nothing, headers = [],
+                  stream_above = 8 * 2^20)
 
 Send a file. The type comes from the extension unless given. Byte ranges are supported, so audio and
 video can be skipped through. `download = "name.csv"` makes the browser save it under that name.
+
+A reply of more than `stream_above` bytes is read while it is sent instead of being held in memory; its
+`body` is then an `HTTP.CallbackBody`, which can be sent once.
 """
 function file_response(path::AbstractString, req::HTTP.Request; content_type=nothing, download=nothing,
-                       headers=Pair{String,String}[])
+                       headers=Pair{String,String}[], stream_above::Integer=8 * 2^20)
     isfile(path) || return error_response("no such file"; status=404)
     type = content_type === nothing ? get(MIME_TYPES, lowercase(splitext(path)[2]), "application/octet-stream") : content_type
     out = ["Content-Type" => type, "Accept-Ranges" => "bytes"]
@@ -94,11 +98,27 @@ function file_response(path::AbstractString, req::HTTP.Request; content_type=not
     append!(out, headers)
     n = filesize(path)
     m = match(r"^bytes=(\d*)-(\d*)$", HTTP.header(req, "Range", ""))
-    (m === nothing || isempty(m[1]) && isempty(m[2])) && return HTTP.Response(200, out, read(path))
+    (m === nothing || isempty(m[1]) && isempty(m[2])) &&
+        return n > stream_above ? _streamed(200, out, path, 0, n) : HTTP.Response(200, out, read(path))
     first, last = tryparse(Int, m[1]), tryparse(Int, m[2])
     a = first === nothing ? max(0, n - something(last, 0)) : first
     z = first === nothing || last === nothing ? n - 1 : min(last, n - 1)
     a <= z || return HTTP.Response(416, ["Content-Range" => "bytes */$n"])
+    head = [out; "Content-Range" => "bytes $a-$z/$n"]
+    z - a + 1 > stream_above && return _streamed(206, head, path, a, z - a + 1)
     data = open(io -> (seek(io, a); read(io, z - a + 1)), path)
-    return HTTP.Response(206, [out; "Content-Range" => "bytes $a-$z/$n"], data)
+    return HTTP.Response(206, head, data)
+end
+
+# `count` bytes of a file from `offset`, read in the pieces the server asks for
+function _streamed(status, headers, path, offset, count)
+    io = open(path)
+    seek(io, offset)
+    left = Ref(Int(count))
+    read_piece = function (dst)
+        got = readbytes!(io, dst, min(length(dst), left[]))
+        left[] -= got
+        return got
+    end
+    return HTTP.Response(status, HTTP.CallbackBody(read_piece, () -> close(io)); headers, content_length=count)
 end

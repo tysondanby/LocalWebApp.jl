@@ -27,6 +27,8 @@ Parts of the address can be variable. `:name` matches one part and a final `*nam
 | `"/api/run/:id"` | `/api/run/12` | `req, "12"` |
 | `"/files/:id/*file"` | `/files/12/plots/a.png` | `req, "12", "plots/a.png"` |
 
+A `:name` part never contains `/` or `\`, also when the request sends them percent-encoded.
+
 ## Long work
 
 Run anything slower than a second as a job, and start Julia with `-t auto` so the page keeps
@@ -34,7 +36,7 @@ responding.
 
 ```julia
 jobs = JobStore(max_running = 1)
-add_job_routes!(app, jobs)                   # GET /api/jobs/:id and POST /api/jobs/:id/cancel
+add_job_routes!(app, jobs)                   # GET /api/jobs, /api/jobs/:id[?since=n], POST .../:id/cancel
 
 route!(app, "POST", "/api/solve") do req
     job = start_job!(jobs; name = "solve") do job
@@ -51,6 +53,9 @@ end
 route!((req, id) -> Dict("sum" => job_result(jobs, id)), app, "GET", "/api/solve/:id")
 ```
 
+`JobStore(dir = "results")` also saves finished jobs there, so their results survive a restart.
+`list_jobs(jobs)` gives every job without its log.
+
 ## Starting
 
 ```julia
@@ -64,7 +69,7 @@ Then `open_browser(server.url)`, and `wait(server)` to keep a script running. `c
 
 | Function | Use |
 |---|---|
-| `file_response(path, req)` | send a file; supports skipping through audio and video |
+| `file_response(path, req)` | send a file; supports skipping through audio and video; large files are read while sent |
 | `file_response(path, req; download = "name.csv")` | have the browser save it |
 | `safe_file(folder, name)` | turn a name **from a request** into a path, or `nothing` if it is not inside `folder` |
 

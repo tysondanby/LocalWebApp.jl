@@ -31,7 +31,8 @@ end
     route!(handler, app, method, path; max_body_bytes = app.max_body_bytes)
 
 Call `handler` for requests to `path`. In the path, `:name` matches one part and a final `*name`
-matches the rest; the matched text is passed to the handler after the request, in order:
+matches the rest; the matched text is passed to the handler after the request, in order. A `:name` never
+contains `/` or `\\`, also not when they are sent percent-encoded:
 
     route!(app, "GET", "/api/runs/:id") do req, id
         json_response(Dict("id" => id))
@@ -60,11 +61,11 @@ function _match(route::Route, parts)
     found = String[]
     for (i, p) in enumerate(route.parts)
         if startswith(p, "*")
-            tail = parts[i:end]
-            any(_bad_part, tail) && return nothing
-            push!(found, join(tail, '/'))
+            tail = join(parts[i:end], '/')          # an encoded slash must not smuggle ".." past the check
+            any(_bad_part, split(tail, ('/', '\\'))) && return nothing
+            push!(found, tail)
         elseif startswith(p, ":")
-            _bad_part(parts[i]) && return nothing
+            (_bad_part(parts[i]) || occursin(r"[/\\]", parts[i])) && return nothing     # sent encoded, as %2F or %5C
             push!(found, parts[i])
         elseif p != parts[i]
             return nothing
